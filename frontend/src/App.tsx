@@ -8,6 +8,8 @@ import { ByokConfiguration } from './components/ByokConfiguration'
 import { OllamaSetup } from './components/OllamaSetup'
 import { SystemSpecification } from './components/SystemSpecification'
 import { Home } from './components/Home'
+import { Settings } from './components/Settings'
+import { DownloadProgress } from './components/DownloadProgress'
 import { Sidebar } from './components/layout/Sidebar'
 
 const API_BASE = 'http://localhost:8008'
@@ -45,8 +47,9 @@ function App() {
   const [systemSpecs, setSystemSpecs] = useState<SystemSpecs | null>(null)
   const [suggestions, setSuggestions] = useState<LlmSuggestion[]>([])
   
-  const [activePage, setActivePage] = useState<'recommendations' | 'byok' | 'ollama' | 'dashboard' | 'home'>('recommendations')
+  const [activePage, setActivePage] = useState<'recommendations' | 'byok' | 'ollama' | 'dashboard' | 'home' | 'settings' | 'download'>('recommendations')
   const [selectedModel, setSelectedModel] = useState<LlmSuggestion | null>(null)
+  const [downloadingModelName, setDownloadingModelName] = useState<string>('')
   const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem("zyros_api_key") || "")
   const [provider, setProvider] = useState<string>(() => localStorage.getItem("zyros_api_provider") || "openai")
   const [activeModel, setActiveModel] = useState<string>('')
@@ -299,7 +302,7 @@ function App() {
       <div className={`flex-1 h-full flex flex-col items-center w-full relative bg-[#faf5ea] ${
         activePage === 'home' ? 'p-0 overflow-hidden' : 'py-6 pb-16 px-4 overflow-y-auto'
       }`}>
-        <div className={`w-full flex justify-center ${activePage === 'home' ? 'h-full' : ''}`}>
+        <div className={`w-full flex justify-center ${activePage === 'home' || activePage === 'settings' ? 'h-full' : ''}`}>
           {activePage === 'home' ? (
             <Home
               currentSessionId={activeSessionId}
@@ -308,6 +311,24 @@ function App() {
               }}
               activeModel={activeModel}
               provider={provider}
+            />
+          ) : activePage === 'settings' ? (
+            <Settings
+              onBack={() => setActivePage('home')}
+              onNavigateHome={() => setActivePage('home')}
+              onModelDownloadTriggered={(modelName) => {
+                setDownloadingModelName(modelName)
+                setActivePage('download')
+              }}
+            />
+          ) : activePage === 'download' ? (
+            <DownloadProgress
+              modelName={downloadingModelName || 'model'}
+              onComplete={() => {
+                setActiveModel(downloadingModelName)
+                setActivePage('home')
+              }}
+              onCancel={() => setActivePage('settings')}
             />
           ) : activePage === 'dashboard' ? (
             <SystemSpecification

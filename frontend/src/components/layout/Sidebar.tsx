@@ -7,7 +7,7 @@ export interface ChatSession {
 }
 
 interface SidebarProps {
-  onNavigate: (page: 'home' | 'recommendations' | 'byok' | 'dashboard') => void;
+  onNavigate: (page: 'home' | 'recommendations' | 'byok' | 'dashboard' | 'settings') => void;
   username: string;
   isOpen: boolean;
   onToggle: () => void;
@@ -171,7 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           
           <button
-            onClick={() => onNavigate('dashboard')}
+            onClick={() => onNavigate('settings')}
             className="p-1 text-neutral-400 hover:text-black transition-colors shrink-0"
             title="System Settings"
           >
