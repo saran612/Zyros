@@ -143,3 +143,61 @@ pub async fn cancel_run_handler(
         .await?;
     Ok("Cancelled successfully")
 }
+
+#[derive(serde::Serialize)]
+pub struct InstalledModelInfo {
+    pub name: String,
+    pub display_name: String,
+    pub size_gb: f64,
+    pub parameter_size: String,
+    pub format: String,
+    pub modified_at: String,
+}
+
+pub async fn installed_models_handler() -> Result<Json<Vec<InstalledModelInfo>>, AppError> {
+    info!("GET /onboard/installed-models requested");
+    let client = reqwest::Client::new();
+    let res = client
+        .get("http://localhost:11434/api/tags")
+        .send()
+        .await;
+
+    let mut installed_list = Vec::new();
+
+    if let Ok(response) = res {
+        if let Ok(tags_res) = response.json::<serde_json::Value>().await {
+            if let Some(models) = tags_res.get("models").and_then(|m| m.as_array()) {
+                for m in models {
+                    let name = m.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                    let size_bytes = m.get("size").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let size_gb = (size_bytes / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+                    let param_size = m.get("details")
+                        .and_then(|d| d.get("parameter_size"))
+                        .and_then(|p| p.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let format = m.get("details")
+                        .and_then(|d| d.get("format"))
+                        .and_then(|f| f.as_str())
+                        .unwrap_or("gguf")
+                        .to_string();
+                    let modified_at = m.get("modified_at")
+                        .and_then(|d| d.as_str())
+                        .unwrap_or("")
+                        .to_string();
+
+                    installed_list.push(InstalledModelInfo {
+                        name: name.clone(),
+                        display_name: name,
+                        size_gb,
+                        parameter_size: param_size,
+                        format,
+                        modified_at,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(Json(installed_list))
+}

@@ -72,6 +72,8 @@ async fn main() {
     let onboard_router = Router::new()
         .route("/onboard", get(onboard::http::onboard_handler))
         .route("/onboard/status", get(onboard::http::status_handler))
+        .route("/onboard/installed-models", get(onboard::http::installed_models_handler))
+        .route("/linux/models", get(onboard::http::installed_models_handler))
         .route("/onboard/submit", post(onboard::http::submit_handler))
         .route("/onboard/api-key", post(onboard::http::api_key_handler))
         .route("/onboard/run-model-stream", get(onboard::http::run_model_stream_handler))
