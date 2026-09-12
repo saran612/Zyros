@@ -4,8 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.zyros.dev",
   "build": {
-    "frontendDist": "../dist",
-    "beforeBuildCommand": "npm run build"
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [

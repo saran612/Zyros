@@ -1,111 +1,138 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import type { LlmSuggestion } from './LlmSuggestions'
+import { POPULAR_LOCAL_MODELS } from '../constants/models'
 
 interface InstallingStatus {
-  status: string;
-  percentage: number;
-  message: string;
+  status: string
+  percentage: number
+  message: string
 }
 
 interface OllamaSetupProps {
-  model: LlmSuggestion;
-  allModels: LlmSuggestion[];
-  onBack: () => void;
-  onConfirm: (modelName: string) => void;
-  onCancel: () => void;
-  installingStatus: InstallingStatus | null;
+  model: LlmSuggestion
+  allModels?: LlmSuggestion[]
+  onBack: () => void
+  onConfirm: (modelName: string) => void
+  onCancel: () => void
+  installingStatus: InstallingStatus | null
 }
-
-const ALL_AVAILABLE_MODELS: LlmSuggestion[] = [
-  {
-    name: "Qwen 2.5 0.5B (Q4_K_M)",
-    size: "0.39 GB",
-    description: "Extremely lightweight model optimized for low-memory CPU/GPU devices.",
-    gpu_accel: "Supported (CPU Fallback)"
-  },
-  {
-    name: "Llama 3.2 1B (Q4_K_M)",
-    size: "0.78 GB",
-    description: "Meta's compact model for rapid text processing and low latency.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "SmolLM2 1.7B (Q4_K_M)",
-    size: "1.20 GB",
-    description: "Curated dataset small language model with crisp responses.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "Gemma 2 2B (Q4_K_M)",
-    size: "1.65 GB",
-    description: "Google's lightweight model with strong reasoning logic.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "Llama 3.2 3B (Q4_K_M)",
-    size: "2.00 GB",
-    description: "Meta's standard lightweight model for everyday assistant workloads.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "Mistral 7B (Q4_K_M)",
-    size: "4.10 GB",
-    description: "Popular balanced open weights model for complex conversations.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "Llama 3 8B (Q4_K_M)",
-    size: "4.70 GB",
-    description: "High-capability instruction-tuned general assistant model.",
-    gpu_accel: "Supported"
-  },
-  {
-    name: "Qwen 2.5 7B (Q4_K_M)",
-    size: "4.70 GB",
-    description: "Top-tier open model for coding and multilingual tasks.",
-    gpu_accel: "Supported"
-  }
-]
 
 export const OllamaSetup: React.FC<OllamaSetupProps> = ({
   model,
-  allModels: _allModels,
+  allModels = [],
   onBack,
   onConfirm,
   onCancel,
-  installingStatus
+  installingStatus,
 }) => {
-  const [selectedModelName, setSelectedModelName] = useState(model.name)
+  const [selectedModelName, setSelectedModelName] = useState<string>(model.name)
+  const [deviceModels, setDeviceModels] = useState<{ name: string; size_gb: number; parameter_size: string }[]>([])
 
-  const currentModel = ALL_AVAILABLE_MODELS.find(m => m.name === selectedModelName) || model
+  // Load models installed in Ollama on this device
+  useEffect(() => {
+    fetch('http://localhost:8008/onboard/installed-models')
+      .then(res => res.json())
+      .then(data => {
+        if (Array.isArray(data) && data.length > 0) {
+          setDeviceModels(data)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  // Sync state whenever selected model prop changes
+  useEffect(() => {
+    if (model?.name) {
+      setSelectedModelName(model.name)
+    }
+  }, [model?.name])
+
+  // Aggregate all available models from props, catalog, and device models
+  const combinedModelList = useMemo(() => {
+    const list: LlmSuggestion[] = []
+    const seenNames = new Set<string>()
+
+    // 1. Ensure the currently selected model is always present at the very top
+    if (model && model.name) {
+      list.push(model)
+      seenNames.add(model.name.toLowerCase())
+    }
+
+    // 2. Add device models
+    deviceModels.forEach(dm => {
+      if (!seenNames.has(dm.name.toLowerCase())) {
+        list.push({
+          name: dm.name,
+          size: `${dm.parameter_size || ''} (~${dm.size_gb}GB)`,
+          description: `Installed on local machine via Ollama (${dm.name}). Ready for instant zero-download execution.`,
+          gpu_accel: 'Hardware Accelerated',
+        })
+        seenNames.add(dm.name.toLowerCase())
+      }
+    })
+
+    // 3. Add all suggestions passed from parent
+    allModels.forEach(m => {
+      if (m && m.name && !seenNames.has(m.name.toLowerCase())) {
+        list.push(m)
+        seenNames.add(m.name.toLowerCase())
+      }
+    })
+
+    // 4. Add full catalog models from constants
+    POPULAR_LOCAL_MODELS.forEach(m => {
+      if (!seenNames.has(m.display_name.toLowerCase()) && !seenNames.has(m.id.toLowerCase())) {
+        list.push({
+          name: m.display_name,
+          size: m.parameter_size ? `${m.parameter_size} (~${m.size_gb || 4}GB)` : 'Local',
+          description: m.description || 'Locally executed open-weight model.',
+          gpu_accel: 'Hardware Accelerated',
+        })
+        seenNames.add(m.display_name.toLowerCase())
+      }
+    })
+
+    return list
+  }, [model, allModels, deviceModels])
+
+  const currentModel = useMemo(() => {
+    return (
+      combinedModelList.find(
+        m => m.name === selectedModelName || m.name.toLowerCase() === selectedModelName.toLowerCase()
+      ) || model
+    )
+  }, [combinedModelList, selectedModelName, model])
 
   if (installingStatus) {
-    const isInstalling = installingStatus.status === 'installing';
-    const isDownloading = installingStatus.status === 'downloading';
-    
+    const isInstalling = installingStatus.status === 'installing'
+    const isDownloading = installingStatus.status === 'downloading'
+
     return (
-      <div className="flex flex-col items-center justify-center min-h-[70vh] py-8 px-4 w-full max-w-xl text-left font-['Clash_Display',sans-serif] text-black">
-        <div className="bg-white border border-[#bdbdbd] rounded-2xl p-8 w-full shadow-sm">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-            {isInstalling ? "Environment Preparation" : isDownloading ? "Downloading Model Weights" : "Setup in Progress"}
-          </span>
-          <h2 className="text-2xl font-bold text-black mt-1 mb-6">
-            {isInstalling ? "Configuring Ollama..." : `Pulling ${currentModel.name}`}
-          </h2>
+      <div className="flex flex-col items-center justify-center min-h-[70vh] py-8 px-4 w-full max-w-xl text-left font-['Clash_Display',sans-serif] text-black animate-fadeIn">
+        <div className="bg-white border border-[#bdbdbd] rounded-2xl p-8 w-full shadow-sm space-y-6">
+          <div>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+              {isInstalling ? 'Environment Preparation' : isDownloading ? 'Downloading Model Weights' : 'Setup in Progress'}
+            </span>
+            <h2 className="text-2xl font-bold text-black mt-1">
+              {isInstalling ? 'Configuring Ollama...' : `Pulling ${currentModel.name}`}
+            </h2>
+          </div>
 
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Progress status */}
-            <div className="flex justify-between items-center text-xs font-semibold">
-              <span className="text-neutral-600 uppercase">{installingStatus.status}</span>
-              <span className="text-black font-mono">{installingStatus.percentage}%</span>
-            </div>
+            <div className="space-y-2">
+              <div className="w-full h-2.5 bg-[#faf5ea] border border-[#bdbdbd]/60 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-black transition-all duration-300"
+                  style={{ width: `${Math.min(installingStatus.percentage, 100)}%` }}
+                />
+              </div>
 
-            {/* Progress bar */}
-            <div className="w-full bg-[#faf5ea] border border-[#bdbdbd] rounded-full h-3 overflow-hidden p-0.5">
-              <div
-                className="bg-black h-full transition-all duration-300 rounded-full"
-                style={{ width: `${installingStatus.percentage}%` }}
-              />
+              <div className="flex justify-between items-center text-xs font-semibold font-sans">
+                <span className="text-neutral-600 uppercase">{installingStatus.status}</span>
+                <span className="text-black font-mono">{installingStatus.percentage}%</span>
+              </div>
             </div>
 
             {/* Console output */}
@@ -130,7 +157,7 @@ export const OllamaSetup: React.FC<OllamaSetupProps> = ({
   }
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-[70vh] py-8 px-4 w-full max-w-xl text-left font-['Clash_Display',sans-serif] text-black">
+    <div className="flex flex-col items-center justify-center min-h-[70vh] py-8 px-4 w-full max-w-xl text-left font-['Clash_Display',sans-serif] text-black animate-fadeIn">
       {/* Back button */}
       <div className="w-full flex justify-start mb-4">
         <button
@@ -144,30 +171,52 @@ export const OllamaSetup: React.FC<OllamaSetupProps> = ({
         </button>
       </div>
 
-      <div className="bg-white border border-[#bdbdbd] rounded-2xl p-8 w-full shadow-sm">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-          Model Setup & Verification
-        </span>
-        <h2 className="text-2xl font-bold text-black mt-1 mb-4">
-          Configure {currentModel.name}
-        </h2>
-        <p className="text-neutral-600 text-xs mb-6 font-sans">
-          This model will be downloaded to your local Ollama environment for private inference.
-        </p>
+      <div className="bg-white border border-[#bdbdbd] rounded-2xl p-8 w-full shadow-sm space-y-6">
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+            Model Setup & Confirmation
+          </span>
+          <h2 className="text-2xl font-bold text-black mt-1">
+            Configure {currentModel.name}
+          </h2>
+          <p className="text-neutral-600 text-xs mt-1 font-sans">
+            Confirm your local model selection to initialize private zero-latency inference on this workstation.
+          </p>
+        </div>
+
+        {/* Selected Model Detail Card */}
+        <div className="p-4 bg-[#faf5ea] border border-[#bdbdbd] rounded-xl space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-sm text-black">{currentModel.name}</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#bdbdbd] text-neutral-700">
+              {currentModel.size}
+            </span>
+          </div>
+          <p className="text-xs text-neutral-600 font-sans leading-relaxed">
+            {currentModel.description}
+          </p>
+          <div className="pt-2 border-t border-[#bdbdbd]/40 flex items-center justify-between text-[11px] font-sans text-neutral-500">
+            <span>Hardware Execution:</span>
+            <span className="text-emerald-700 font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              {currentModel.gpu_accel || 'Supported'}
+            </span>
+          </div>
+        </div>
 
         {/* Dropdown Selector */}
-        <div className="mb-6">
+        <div>
           <label className="text-xs font-semibold uppercase tracking-wider text-neutral-600 block mb-2">
-            Model Variant
+            Select / Switch Model Variant
           </label>
           <select
             value={selectedModelName}
-            onChange={(e) => setSelectedModelName(e.target.value)}
-            className="w-full bg-[#faf5ea] border border-[#bdbdbd] rounded-xl p-3 text-black text-xs font-medium outline-none focus:border-black transition-all"
+            onChange={e => setSelectedModelName(e.target.value)}
+            className="w-full bg-[#faf5ea] border border-[#bdbdbd] rounded-xl p-3 text-black text-xs font-medium outline-none focus:border-black transition-all cursor-pointer font-sans"
           >
-            {ALL_AVAILABLE_MODELS.map((m) => (
+            {combinedModelList.map(m => (
               <option key={m.name} value={m.name}>
-                {m.name} [{m.size}]
+                {m.name} {m.size ? `[${m.size}]` : ''}
               </option>
             ))}
           </select>

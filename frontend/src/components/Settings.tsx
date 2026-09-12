@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
+import { POPULAR_LOCAL_MODELS, type SuggestedModel } from '../constants/models'
 
 const BACKEND_URL = 'http://localhost:8008'
 
@@ -15,15 +16,6 @@ interface InstalledModel {
   display_name: string
   size_gb?: number
   parameter_size?: string
-}
-
-interface SuggestedModel {
-  id: string
-  display_name: string
-  description?: string
-  parameter_size?: string
-  size_gb?: number
-  category?: string
 }
 
 interface CloudKeyConfig {
@@ -79,6 +71,12 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
   const [localLoading, setLocalLoading] = useState<boolean>(true)
   const [localError, setLocalError] = useState<string>('')
   const [deletingModel, setDeletingModel] = useState<string | null>(null)
+
+  // Local model search & category dropdown filter
+  const [selectedCategory, setSelectedCategory] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [customModelInput, setCustomModelInput] = useState<string>('')
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState<boolean>(false)
 
   // Cloud models state
   const [cloudKeys, setCloudKeys] = useState<Record<string, CloudKeyConfig>>({})
@@ -170,25 +168,30 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
     setLocalLoading(true)
     setLocalError('')
     try {
-      const res = await fetch(`${BACKEND_URL}/linux/models`)
+      // 1. Fetch on-device installed models from Ollama
+      const res = await fetch(`${BACKEND_URL}/onboard/installed-models`)
       if (res.ok) {
-        const data = await res.json()
-        if (data.installed) setInstalledModels(data.installed)
-        if (data.suggested) setSuggestedModels(data.suggested)
-      } else {
-        // Fallback to onboard suggestions
-        const res2 = await fetch(`${BACKEND_URL}/onboard/status`)
-        if (res2.ok) {
-          const d2 = await res2.json()
-          if (d2.suggestions) {
-            setSuggestedModels(d2.suggestions.map((s: any) => ({
-              id: s.name,
-              display_name: s.display_name || s.name,
+        const modelsData = await res.json()
+        if (Array.isArray(modelsData)) {
+          setInstalledModels(modelsData)
+        }
+      }
+
+      // 2. Fetch hardware recommendations
+      const res2 = await fetch(`${BACKEND_URL}/onboard/status`)
+      if (res2.ok) {
+        const d2 = await res2.json()
+        if (d2.suggestions) {
+          setSuggestedModels(
+            d2.suggestions.map((s: any) => ({
+              id: s.name.toLowerCase().replace(/[^a-z0-9:._-]/g, '').replace(/\s+/g, ':'),
+              display_name: s.name,
               description: s.description,
-              parameter_size: s.parameter_size,
-              size_gb: s.size_gb
-            })))
-          }
+              parameter_size: s.size,
+              size_gb: s.size_gb,
+              category: 'recommended',
+            }))
+          )
         }
       }
     } catch (err) {
@@ -225,7 +228,9 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
       if (res.ok) {
         const rows: CloudKeyConfig[] = await res.json()
         const mapped: Record<string, CloudKeyConfig> = {}
-        rows.forEach(r => { mapped[r.provider] = r })
+        rows.forEach(r => {
+          mapped[r.provider] = r
+        })
         setCloudKeys(mapped)
       }
     } catch (err) {
@@ -266,7 +271,7 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
           provider,
           key_last4: key.slice(-4),
           verified_at: new Date().toISOString(),
-        }
+        },
       }))
       setOpenForms(prev => ({ ...prev, [provider]: false }))
       setKeyInputs(prev => ({ ...prev, [provider]: '' }))
@@ -294,6 +299,97 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
       alert(`Could not remove the ${label} key.`)
     }
   }
+
+  // Combine installed models, hardware suggestions, and full catalog
+  const allAvailableModels = useMemo(() => {
+    const combinedMap = new Map<string, SuggestedModel>()
+
+    // 1. First add all installed models from disk to the top
+    installedModels.forEach(m => {
+      combinedMap.set(m.name, {
+        id: m.name,
+        display_name: m.display_name || m.name,
+        description: `Locally installed model on disk (${m.parameter_size || 'local'}). Ready for instant execution.`,
+        parameter_size: m.parameter_size,
+        size_gb: m.size_gb,
+        category: 'recommended',
+      })
+    })
+
+    // 2. Next add suggested models from hardware probe
+    suggestedModels.forEach(m => {
+      if (!combinedMap.has(m.id)) {
+        combinedMap.set(m.id, { ...m, category: 'recommended' })
+      }
+    })
+
+    // 3. Next add full catalog items
+    POPULAR_LOCAL_MODELS.forEach(m => {
+      if (!combinedMap.has(m.id)) {
+        combinedMap.set(m.id, m)
+      }
+    })
+
+    return Array.from(combinedMap.values())
+  }, [installedModels, suggestedModels])
+
+  // Filter and sort models: Available/Installed models ALWAYS appear at the top
+  const filteredModels = useMemo(() => {
+    const matched = allAvailableModels.filter(m => {
+      const matchesCategory =
+        selectedCategory === 'all'
+          ? true
+          : selectedCategory === 'recommended'
+          ? suggestedModels.some(s => s.id === m.id || s.display_name === m.display_name) ||
+            installedModels.some(inst => inst.name === m.id || inst.name === m.display_name)
+          : m.category === selectedCategory
+
+      const query = searchQuery.trim().toLowerCase()
+      const matchesSearch =
+        !query ||
+        m.display_name.toLowerCase().includes(query) ||
+        m.id.toLowerCase().includes(query) ||
+        (m.description && m.description.toLowerCase().includes(query)) ||
+        (m.parameter_size && m.parameter_size.toLowerCase().includes(query))
+
+      return matchesCategory && matchesSearch
+    })
+
+    // Sort: Installed models first, then hardware recommended, then alphabetical
+    return matched.sort((a, b) => {
+      const aInstalled = installedModels.some(
+        inst => inst.name === a.id || inst.name === a.display_name || inst.display_name === a.display_name
+      )
+      const bInstalled = installedModels.some(
+        inst => inst.name === b.id || inst.name === b.display_name || inst.display_name === b.display_name
+      )
+      if (aInstalled && !bInstalled) return -1
+      if (!aInstalled && bInstalled) return 1
+
+      const aRecommended = suggestedModels.some(
+        s => s.id === a.id || s.display_name === a.display_name
+      )
+      const bRecommended = suggestedModels.some(
+        s => s.id === b.id || s.display_name === b.display_name
+      )
+      if (aRecommended && !bRecommended) return -1
+      if (!aRecommended && bRecommended) return 1
+
+      return 0
+    })
+  }, [allAvailableModels, selectedCategory, searchQuery, suggestedModels, installedModels])
+
+  const CATEGORIES = [
+    { id: 'all', label: 'All Local Models', count: allAvailableModels.length },
+    { id: 'recommended', label: 'Recommended for Hardware', count: suggestedModels.length },
+    { id: 'reasoning', label: 'Reasoning & Math (DeepSeek R1 / Phi-4)', count: POPULAR_LOCAL_MODELS.filter(m => m.category === 'reasoning').length },
+    { id: 'coding', label: 'Coding & Development (Qwen Coder / Codestral)', count: POPULAR_LOCAL_MODELS.filter(m => m.category === 'coding').length },
+    { id: 'general', label: 'General Chat (Llama 3 / Mistral / Gemma)', count: POPULAR_LOCAL_MODELS.filter(m => m.category === 'general').length },
+    { id: 'vision', label: 'Vision & Multimodal (LLaVA / Moondream)', count: POPULAR_LOCAL_MODELS.filter(m => m.category === 'vision').length },
+    { id: 'light', label: 'Lightweight & Edge (1B - 3B)', count: POPULAR_LOCAL_MODELS.filter(m => m.category === 'light').length },
+  ]
+
+  const currentCategoryLabel = CATEGORIES.find(c => c.id === selectedCategory)?.label || 'All Models'
 
   useEffect(() => {
     loadProfile()
@@ -364,7 +460,7 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
             <div>
               <h2 className="text-2xl font-semibold text-black tracking-tight">Local Models</h2>
               <p className="font-['Playfair_Display',serif] italic text-sm text-neutral-600 mt-1">
-                Models that run directly on this machine via Ollama.
+                Download and manage open-weight models executed locally on your hardware via Ollama.
               </p>
             </div>
 
@@ -374,11 +470,17 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
               </div>
             )}
 
-            {/* Installed Models */}
+            {/* Installed Models Section */}
             <div className="space-y-3 pt-2">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-neutral-500">
-                Installed Models
-              </h3>
+              <div className="flex justify-between items-center">
+                <h3 className="text-sm font-semibold uppercase tracking-wider text-neutral-500">
+                  Installed Models
+                </h3>
+                <span className="text-xs text-neutral-500 font-medium">
+                  {installedModels.length} on disk
+                </span>
+              </div>
+
               {localLoading ? (
                 <div className="space-y-2.5">
                   <div className="h-16 bg-white border border-[#bdbdbd] rounded-xl animate-pulse" />
@@ -386,11 +488,11 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
                 </div>
               ) : installedModels.length === 0 ? (
                 <div className="p-6 bg-white border border-[#bdbdbd] border-dashed rounded-xl text-center text-xs text-neutral-500">
-                  No local models installed yet. Choose from the suggested models below.
+                  No local models installed yet. Choose from the catalog below or pull any model.
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {installedModels.map((m) => (
+                  {installedModels.map(m => (
                     <div
                       key={m.name}
                       className="flex items-center justify-between p-4 bg-white border border-[#bdbdbd] rounded-xl shadow-sm"
@@ -415,28 +517,176 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
               )}
             </div>
 
-            {/* Hardware-Matched Suggested Models */}
+            {/* Custom Model Pull Input Bar */}
+            <div className="bg-white border border-[#bdbdbd] rounded-xl p-4 shadow-sm space-y-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-neutral-600 block">
+                Pull Any Model by Name
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="e.g. deepseek-r1:8b, qwen2.5-coder:14b, mistral-nemo:12b"
+                  value={customModelInput}
+                  onChange={e => setCustomModelInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && customModelInput.trim() && onModelDownloadTriggered) {
+                      onModelDownloadTriggered(customModelInput.trim())
+                    }
+                  }}
+                  className="flex-1 px-3.5 py-2 text-xs bg-[#faf5ea] border border-[#bdbdbd] rounded-lg text-black focus:outline-none focus:border-black font-mono placeholder:text-neutral-400"
+                />
+                <button
+                  onClick={() => {
+                    if (customModelInput.trim() && onModelDownloadTriggered) {
+                      onModelDownloadTriggered(customModelInput.trim())
+                    }
+                  }}
+                  disabled={!customModelInput.trim()}
+                  className="px-4 py-2 bg-black text-white text-xs font-medium rounded-lg hover:opacity-85 disabled:opacity-40 transition-all shrink-0"
+                >
+                  Pull Model
+                </button>
+              </div>
+            </div>
+
+            {/* Model Catalog Header & Category Dropdown */}
             <div className="space-y-3 pt-4">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-neutral-500">
-                Suggested for your hardware
-              </h3>
-              {suggestedModels.length > 0 && (
-                <div className="space-y-2.5">
-                  {suggestedModels.map((s) => {
-                    const isInstalled = installedModels.some(m => m.name === s.id)
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold uppercase tracking-wider text-neutral-500">
+                    Model Catalog & Downloads
+                  </h3>
+                  <p className="text-xs text-neutral-500 font-sans mt-0.5">
+                    Select by category or search through reasoning, coding, chat, and vision models.
+                  </p>
+                </div>
+
+                {/* Category Filter Dropdown */}
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryMenuOpen(!isCategoryMenuOpen)}
+                    className="inline-flex items-center justify-between gap-2 px-3.5 py-2 bg-white border border-[#bdbdbd] hover:border-black rounded-xl text-xs font-medium text-black transition-all shadow-sm min-w-[180px]"
+                  >
+                    <span className="truncate">{currentCategoryLabel}</span>
+                    <svg
+                      className={`w-3.5 h-3.5 text-neutral-500 transition-transform ${
+                        isCategoryMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      strokeWidth="2"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {isCategoryMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-64 bg-white border border-[#bdbdbd] rounded-xl shadow-xl py-1.5 z-30 overflow-hidden">
+                      {CATEGORIES.map(cat => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat.id)
+                            setIsCategoryMenuOpen(false)
+                          }}
+                          className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between transition-colors ${
+                            selectedCategory === cat.id
+                              ? 'bg-black text-white font-semibold'
+                              : 'text-neutral-700 hover:bg-[#faf5ea]'
+                          }`}
+                        >
+                          <span className="truncate">{cat.label}</span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                              selectedCategory === cat.id
+                                ? 'bg-neutral-800 text-neutral-200'
+                                : 'bg-neutral-100 text-neutral-500'
+                            }`}
+                          >
+                            {cat.count}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="Search models by name, parameters (e.g. 7B, 14B), or specialty..."
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="w-full px-3.5 py-2 pl-9 text-xs bg-white border border-[#bdbdbd] rounded-xl text-black focus:outline-none focus:border-black font-sans placeholder:text-neutral-400 shadow-sm"
+                />
+                <svg
+                  className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth="2"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.35-4.35" />
+                </svg>
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-3 top-2.5 text-xs text-neutral-400 hover:text-black"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {/* Filtered Models List */}
+              <div className="space-y-2.5 pt-2">
+                {filteredModels.length === 0 ? (
+                  <div className="p-8 bg-white border border-[#bdbdbd] border-dashed rounded-xl text-center text-xs text-neutral-500">
+                    No models found matching "{searchQuery}". Try a different category or pull it directly above.
+                  </div>
+                ) : (
+                  filteredModels.map(s => {
+                    const isInstalled = installedModels.some(m => m.name === s.id || m.name === s.display_name)
                     return (
                       <div
                         key={s.id}
-                        className="flex items-center justify-between p-4 bg-white border border-[#bdbdbd] rounded-xl shadow-sm"
+                        className="flex items-center justify-between p-4 bg-white border border-[#bdbdbd] hover:border-neutral-500 rounded-xl shadow-sm transition-all group"
                       >
                         <div className="max-w-[75%]">
-                          <div className="font-semibold text-sm text-black">{s.display_name}</div>
-                          <div className="text-xs text-neutral-500 font-sans mt-0.5 line-clamp-1">
-                            {s.description || `${s.parameter_size || ''} model tuned for your machine`}
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-black">{s.display_name}</span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#faf5ea] border border-[#bdbdbd] text-neutral-700">
+                              {s.parameter_size || (s.size_gb ? `${s.size_gb}GB` : 'Local')}
+                            </span>
+                            {s.category === 'reasoning' && (
+                              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-700">
+                                Reasoning
+                              </span>
+                            )}
+                            {s.category === 'coding' && (
+                              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700">
+                                Coding
+                              </span>
+                            )}
+                            {s.category === 'vision' && (
+                              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700">
+                                Vision
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-neutral-500 font-sans mt-1 line-clamp-2 leading-relaxed">
+                            {s.description || `${s.parameter_size || ''} open model optimized for local inference.`}
                           </div>
                         </div>
+
                         {isInstalled ? (
-                          <span className="px-3 py-1 text-xs font-medium bg-emerald-50 border border-emerald-300 text-emerald-700 rounded-full">
+                          <span className="px-3.5 py-1 text-xs font-medium bg-emerald-50 border border-emerald-300 text-emerald-700 rounded-full shrink-0">
                             Installed
                           </span>
                         ) : (
@@ -446,16 +696,16 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
                                 onModelDownloadTriggered(s.id)
                               }
                             }}
-                            className="px-3.5 py-1.5 rounded-lg bg-black text-white text-xs font-medium hover:opacity-85 transition-opacity"
+                            className="px-4 py-2 rounded-lg bg-black text-white text-xs font-medium hover:opacity-85 transition-all shrink-0 active:scale-95 shadow-sm"
                           >
                             Download
                           </button>
                         )}
                       </div>
                     )
-                  })}
-                </div>
-              )}
+                  })
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -477,7 +727,7 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
               </div>
             ) : (
               <div className="space-y-4">
-                {CLOUD_PROVIDERS.map((p) => {
+                {CLOUD_PROVIDERS.map(p => {
                   const configured = cloudKeys[p.value]
                   const isFormOpen = openForms[p.value]
                   const isVerifying = verifyingProvider === p.value
@@ -512,9 +762,7 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
                             </button>
                           )}
                           <button
-                            onClick={() =>
-                              setOpenForms(prev => ({ ...prev, [p.value]: !prev[p.value] }))
-                            }
+                            onClick={() => setOpenForms(prev => ({ ...prev, [p.value]: !prev[p.value] }))}
                             className="px-3.5 py-1.5 text-xs font-medium bg-[#faf5ea] hover:bg-neutral-200/70 border border-[#bdbdbd] text-black rounded-lg transition-colors"
                           >
                             {configured ? 'Update Key' : 'Add Key'}
@@ -533,7 +781,7 @@ export const Settings: React.FC<SettingsProps> = ({ onBack, onNavigateHome, onMo
                               type="password"
                               placeholder={`Enter your ${p.label} API key`}
                               value={keyInputs[p.value] || ''}
-                              onChange={(e) =>
+                              onChange={e =>
                                 setKeyInputs(prev => ({ ...prev, [p.value]: e.target.value }))
                               }
                               className="flex-1 px-3 py-2 text-xs bg-[#faf5ea] border border-[#bdbdbd] rounded-lg text-black focus:outline-none focus:border-black font-mono"

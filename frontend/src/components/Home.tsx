@@ -48,9 +48,27 @@ export const Home: React.FC<HomeProps> = ({
   const [activeMode, setActiveMode] = useState<'chat' | 'ops'>('chat')
   const [effortLevel, setEffortLevel] = useState<'Low' | 'Medium' | 'High'>('Medium')
   const [showEffortMenu, setShowEffortMenu] = useState(false)
+  const [showModelMenu, setShowModelMenu] = useState(false)
+  const [currentModel, setCurrentModel] = useState<string>(activeModel || '')
+  const [onDeviceModels, setOnDeviceModels] = useState<{ name: string; size_gb: number; parameter_size: string }[]>([])
   const [showWelcomeOverlay, setShowWelcomeOverlay] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    // Fetch installed Ollama models on device
+    fetch(`${API_BASE}/onboard/installed-models`)
+      .then(res => res.json())
+      .then(data => {
+        if (Array.isArray(data) && data.length > 0) {
+          setOnDeviceModels(data)
+          if (!activeModel && !currentModel) {
+            setCurrentModel(data[0].name)
+          }
+        }
+      })
+      .catch(() => {})
+  }, [activeModel])
 
   useEffect(() => {
     // Check if we should show welcome splash briefly
@@ -272,8 +290,93 @@ export const Home: React.FC<HomeProps> = ({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 <span>{provider ? provider.toUpperCase() : 'LOCAL'}</span>
               </div>
-              <div className="inline-flex items-center gap-1 bg-[#faf5ea] border border-[#bdbdbd]/70 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-800">
-                <span>{activeModel || 'Zyros Core'}</span>
+
+              {/* Model Dropdown Chip */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowModelMenu(!showModelMenu)}
+                  className="inline-flex items-center gap-1.5 bg-[#faf5ea] hover:bg-neutral-200/60 border border-[#bdbdbd]/70 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-800 transition-colors"
+                >
+                  <span className="truncate max-w-[140px]">{currentModel || activeModel || 'Zyros Core'}</span>
+                  <svg className="w-3 h-3 text-neutral-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="m6 9 6 6 6-6"/>
+                  </svg>
+                </button>
+
+                {showModelMenu && (
+                  <div className="absolute left-0 bottom-8 bg-white border border-[#bdbdbd] rounded-xl shadow-xl py-1.5 w-72 z-30 overflow-hidden font-sans max-h-72 overflow-y-auto">
+                    <div className="px-3 py-1.5 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider flex justify-between items-center border-b border-neutral-100">
+                      <span>Installed on Device</span>
+                      <span className="text-[9px] text-emerald-600 font-bold flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Ollama Ready
+                      </span>
+                    </div>
+
+                    {/* Installed On-Device Ollama Models at the top */}
+                    {onDeviceModels.length > 0 ? (
+                      onDeviceModels.map((dm) => (
+                        <button
+                          key={dm.name}
+                          type="button"
+                          onClick={() => {
+                            setCurrentModel(dm.name)
+                            setShowModelMenu(false)
+                          }}
+                          className={`w-full text-left px-3 py-2 text-xs transition-colors flex items-center justify-between ${
+                            (currentModel === dm.name || (!currentModel && activeModel === dm.name))
+                              ? 'bg-emerald-50 text-black font-semibold'
+                              : 'hover:bg-[#faf5ea] text-neutral-800'
+                          }`}
+                        >
+                          <span className="truncate flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                            <span className="font-mono text-xs">{dm.name}</span>
+                          </span>
+                          <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-mono shrink-0 ml-1">
+                            {dm.parameter_size || `${dm.size_gb}GB`}
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="px-3 py-2 text-xs text-neutral-400 italic">
+                        Checking local models...
+                      </div>
+                    )}
+
+                    <div className="px-3 pt-2 pb-1 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider border-t border-neutral-100 mt-1">
+                      More Models
+                    </div>
+
+                    {[
+                      { id: 'deepseek-r1:8b', label: 'DeepSeek R1 8B', tag: 'Reasoning' },
+                      { id: 'qwen2.5-coder:7b', label: 'Qwen 2.5 Coder 7B', tag: 'Coding' },
+                      { id: 'llama3.2:3b', label: 'Llama 3.2 3B', tag: 'General' },
+                      { id: 'deepseek-r1:1.5b', label: 'DeepSeek R1 1.5B', tag: 'Fast' },
+                      { id: 'phi4:14b', label: 'Phi-4 14B', tag: 'STEM' },
+                      { id: 'mistral:7b', label: 'Mistral 7B', tag: 'Balanced' },
+                      { id: 'llama3.3:70b', label: 'Llama 3.3 70B', tag: 'Flagship' },
+                    ]
+                      .filter(m => !onDeviceModels.some(dm => dm.name === m.id || dm.name.startsWith(m.id.split(':')[0])))
+                      .map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setCurrentModel(m.label)
+                            setShowModelMenu(false)
+                          }}
+                          className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#faf5ea] transition-colors flex items-center justify-between text-neutral-800"
+                        >
+                          <span className="font-medium truncate">{m.label}</span>
+                          <span className="text-[10px] bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded font-mono">
+                            {m.tag}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -291,7 +394,7 @@ export const Home: React.FC<HomeProps> = ({
               </button>
 
               {showEffortMenu && (
-                <div className="absolute right-0 bottom-8 bg-white border border-[#bdbdbd] rounded-lg shadow-xl py-1 w-28 z-20 overflow-hidden">
+                <div className="absolute right-0 bottom-8 bg-white border border-[#bdbdbd] rounded-lg shadow-xl py-1 w-28 z-20 overflow-hidden font-sans">
                   {(['Low', 'Medium', 'High'] as const).map((level) => (
                     <button
                       key={level}
